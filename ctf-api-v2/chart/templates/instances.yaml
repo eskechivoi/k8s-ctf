@@ -1,0 +1,86 @@
+{{- /* What may run where the instances are, whoever creates it: the orchestrator could be taken over, and with a privileged pod so would be the machine.
+       Anything that orchestrator/app/manifests.py starts to use has to be let through here first. The capabilities are the ones of orchestrator/app/spec.py
+       (orchestrator/tests/test_admission.py compares them). In the deployments too, because there the error comes at once and not from a pod that never appears. */}}
+{{- $capabilities := list "NET_BIND_SERVICE" "CHOWN" "SETUID" "SETGID" "DAC_OVERRIDE" "FOWNER" "SYS_CHROOT" "KILL" "SETPCAP" "SETFCAP" "AUDIT_WRITE" "MKNOD" "NET_RAW" "FSETID" "SYS_PTRACE" }}
+{{- $labels := include "arena.labels" (list . "instances") }}
+{{- range $kind, $where := dict "pods" (list "" "object.spec") "deployments" (list "apps" "object.spec.template.spec") }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: arena-instance-{{ $kind }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [{{ index $where 0 | quote }}], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [{{ $kind }}]}
+  matchConditions:
+    - {name: only-instances, expression: 'request.namespace.startsWith("arena-i-")'}
+  variables:
+    - {name: pod, expression: {{ index $where 1 }}}
+  validations:
+    - expression: >-
+        !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false)
+        && !(variables.pod.?priorityClassName.orValue("") in ["arena-system", "system-cluster-critical", "system-node-critical"])
+      message: An instance never shares the network, the processes nor the priority of the node.
+    - expression: >-
+        variables.pod.?automountServiceAccountToken.orValue(true) == false && variables.pod.?serviceAccountName.orValue("default") == "default"
+      message: An instance never gets a Kubernetes token.
+    - expression: >-
+        variables.pod.?volumes.orValue([]).all(v, has(v.emptyDir) || (has(v.secret) && v.secret.?secretName.orValue("") in ["arena-flag", "arena-hosts"]))
+      message: An instance only has temporary folders, its flag and its names.
+    - expression: >-
+        variables.pod.?securityContext.?seccompProfile.?type.orValue("") == "RuntimeDefault" && variables.pod.?securityContext.?appArmorProfile.?type.orValue("RuntimeDefault") == "RuntimeDefault"
+        && !has(variables.pod.securityContext.seLinuxOptions) && variables.pod.securityContext.?sysctls.orValue([]).all(s, s.name == "net.ipv4.ip_unprivileged_port_start")
+      message: An instance keeps the protections of the container runtime.
+    - expression: "!has(variables.pod.initContainers) && !has(variables.pod.ephemeralContainers)"
+      message: An instance only has normal containers.
+    - expression: >-
+        variables.pod.containers.all(c, has(c.securityContext) && !c.securityContext.?privileged.orValue(false) && !has(c.securityContext.procMount) && !has(c.securityContext.seLinuxOptions)
+          && c.securityContext.?seccompProfile.?type.orValue("RuntimeDefault") == "RuntimeDefault" && c.securityContext.?appArmorProfile.?type.orValue("RuntimeDefault") == "RuntimeDefault"
+          && "ALL" in c.securityContext.?capabilities.?drop.orValue([]) && c.securityContext.?capabilities.?add.orValue([]).all(x, x in {{ $capabilities | toJson }}))
+      message: The containers of an instance have no privileges, and only the capabilities of the list.
+    # A limit of zero means that there is none.
+    - expression: >-
+        variables.pod.containers.all(c, ["cpu", "memory", "ephemeral-storage"].all(r, quantity(string(c.?resources.?limits[?r].orValue("0"))).isGreaterThan(quantity("0"))) && c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))
+      message: The containers of an instance have limits and no ports of the node.
+    # The password of the registry is in the same namespace: it is only for downloading the images.
+    - expression: >-
+        variables.pod.containers.all(c, !has(c.envFrom) && c.?env.orValue([]).all(e, !has(e.valueFrom) || e.valueFrom.?secretKeyRef.?name.orValue("") == "arena-flag"))
+      message: The containers of an instance only read the flag.
+    # The node itself makes these visits, from its own network.
+    - expression: >-
+        variables.pod.containers.all(c, !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.startupProbe) && (!has(c.readinessProbe) || (has(c.readinessProbe.tcpSocket) && !has(c.readinessProbe.tcpSocket.host))))
+      message: The node only tries the ports of the instance itself.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: arena-instance-{{ $kind }}
+  labels: {{- $labels | nindent 4 }}
+spec: {policyName: arena-instance-{{ $kind }}, validationActions: [Deny]}
+{{- end }}
+---
+# Containers added to a pod that already runs do not go through the rules above.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: arena-instance-extras
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods/ephemeralcontainers]}
+  matchConditions:
+    - {name: only-instances, expression: 'request.namespace.startsWith("arena-i-")'}
+  validations:
+    - {expression: "false", message: Nothing is added to an instance that is already running.}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: arena-instance-extras
+  labels: {{- $labels | nindent 4 }}
+spec: {policyName: arena-instance-extras, validationActions: [Deny]}

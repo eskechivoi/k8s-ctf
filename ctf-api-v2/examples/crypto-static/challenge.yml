@@ -1,0 +1,26 @@
+name: Llaves gemelas
+author: 47CON
+category: Cripto
+description: |
+  Dos sedes del club generaron sus llaves RSA a la vez, con el mismo ordenador recién
+  encendido y muy pocas ganas de esperar. Hemos interceptado un mensaje para la primera.
+
+  Todo lo que necesitas está en `mensaje.txt`. Envía el texto que descubras tal cual.
+value: 150
+type: dynamic
+extra:
+  initial: 150
+  decay: 20
+  minimum: 75
+flags:
+  - SUGUS{c0mp4rt1r_pr1m0s_s4l3_c4r0}
+tags:
+  - Fácil
+  - rsa
+files:
+  - files/mensaje.txt
+hints:
+  - content: Factorizar un número así es imposible. Encontrar lo que dos números tienen en común, no.
+    cost: 15
+state: hidden
+version: "0.1"

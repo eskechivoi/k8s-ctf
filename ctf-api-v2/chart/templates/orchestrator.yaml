@@ -1,0 +1,126 @@
+{{- $size := include "arena.size" . | fromJson }}
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: arena-system
+  labels: {{- include "arena.labels" (list . "orchestrator") | nindent 4 }}
+value: 1000000
+description: The platform goes before the challenges when a node runs out of room.
+{{- if include "arena.ready" . }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orchestrator-env
+  labels: {{- include "arena.labels" (list . "orchestrator") | nindent 4 }}
+data:
+  BACKEND: kubernetes
+  INSTANCE_DOMAIN: {{ include "arena.instanceDomain" . }}
+  INSTANCE_SCHEME: {{ include "arena.scheme" . }}
+  INSTANCE_PORT: {{ .Values.hosts.publicPort | quote }}
+  TCP_HOST: {{ .Values.challenges.tcpHost | default (include "arena.instanceDomain" .) }}
+  TCP_PORT_RANGE: {{ .Values.challenges.tcpPorts | quote }}
+  BUILD_NAMESPACE: {{ include "arena.builds" . }}
+  BUILD_IMAGE: {{ .Values.thirdParty.buildkit }}
+  BUILD_CONCURRENCY: {{ $size.builds.parallel | quote }}
+  BUILD_RESOURCES: {{ dict "requests" (dict "cpu" $size.builds.cpu "memory" $size.builds.memory) "limits" (dict "cpu" $size.builds.cpuLimit "memory" $size.builds.memoryLimit) | toJson | quote }}
+  BUILD_DISK: {{ $size.builds.disk }}
+  DOCKER_MIRROR: mirror.{{ .Release.Namespace }}.svc.cluster.local:5000
+  REGISTRY_PUSH: registry:5000
+  REGISTRY_PULL: localhost:{{ .Values.registry.port }}
+  REGISTRY_USERNAME: arena
+  INGRESS_CLASS: traefik
+  INGRESS_NAMESPACE: {{ .Values.traefik.namespace }}
+  CTF_URL: {{ include "arena.url" . }}/challenges
+  GATE_ADDRESS: http://gate.{{ .Release.Namespace }}.svc.cluster.local:8000/check
+  MAX_INSTANCES: {{ .Values.challenges.maxInstances | default $size.maxInstances | int | quote }}
+  CHALLENGE_NODE_SELECTOR: {{ .Values.challenges.nodeSelector | toJson | quote }}
+  RUNTIME_CLASS: {{ .Values.challenges.runtimeClass | quote }}
+  USER_NAMESPACES: {{ include "arena.userNamespaces" . | quote }}
+  ALLOWED_NETWORKS: {{ .Values.challenges.allowedNetworks | default list | toJson | quote }}
+  SYSTEM_NAMESPACE: {{ .Release.Namespace }}
+{{- range $part, $access := dict "orchestrator" true "gate" false }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $part }}
+  labels: {{- include "arena.labels" (list $ $part) | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $part }}
+  labels: {{- include "arena.labels" (list $ $part) | nindent 4 }}
+spec:
+  selector: {{- include "arena.selector" (list $ $part) | nindent 4 }}
+  ports: [{name: http, port: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $part }}
+  labels: {{- include "arena.labels" (list $ $part) | nindent 4 }}
+spec:
+  replicas: 2
+  strategy: {rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector: {{ include "arena.match" (list $ $part) }}
+  template:
+    metadata:
+      labels: {{- include "arena.selector" (list $ $part) | nindent 8 }}
+      annotations:
+        checksum/config: {{ list $.Values.domain $.Values.web $.Values.hosts $.Values.challenges $.Values.tls.mode $.Values.registry $.Values.thirdParty.buildkit $size | toJson | sha256sum }}
+    spec:
+      {{- include "arena.scheduling" (list $ $part) | nindent 6 }}
+      {{- include "arena.pullSecrets" $ | nindent 6 }}
+      serviceAccountName: {{ $part }}
+      automountServiceAccountToken: {{ $access }}
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: {{ $part }}
+          image: {{ $.Values.images.orchestrator }}
+          args: [{{ $access | ternary "api" "gate" }}]
+          envFrom: [{configMapRef: {name: orchestrator-env}}]
+          env:
+            - name: CACHE_PASSWORD
+              {{- include "arena.secretEnv" "CACHE_PASSWORD" | nindent 14 }}
+            - {name: REDIS_URL, value: "redis://:$(CACHE_PASSWORD)@cache:6379/1"}
+            - name: IP_HASH_SALT
+              {{- include "arena.secretEnv" "IP_HASH_SALT" | nindent 14 }}
+            {{- if $access }}
+            - name: ORCHESTRATOR_TOKEN
+              {{- include "arena.secretEnv" "ORCHESTRATOR_TOKEN" | nindent 14 }}
+            # Only while the token is being changed.
+            - name: ORCHESTRATOR_TOKEN_PREVIOUS
+              valueFrom: {secretKeyRef: {name: arena-secrets, key: ORCHESTRATOR_TOKEN_PREVIOUS, optional: true}}
+            - name: REGISTRY_PASSWORD
+              {{- include "arena.secretEnv" "REGISTRY_PASSWORD" | nindent 14 }}
+            {{- end }}
+          ports: [{name: http, containerPort: 8000}]
+          startupProbe: {httpGet: &health {path: /healthz, port: http}, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 60}
+          readinessProbe: {httpGet: *health, periodSeconds: 5, timeoutSeconds: 3}
+          livenessProbe: {httpGet: *health, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 5}
+          lifecycle: {preStop: {exec: {command: [sleep, "5"]}}}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: {{ $access | ternary "768Mi" "256Mi" }}}
+          securityContext: {{- include "arena.containerSecurity" $ | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        # For each build, what was uploaded (1 GiB at most) and the image it returns (3 GiB).
+        - {name: tmp, emptyDir: {sizeLimit: {{ add 4 (mul 5 $size.builds.parallel) }}Gi}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $part }}
+  labels: {{- include "arena.labels" (list $ $part) | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector: {{ include "arena.match" (list $ $part) }}
+{{- end }}
+{{- end }}

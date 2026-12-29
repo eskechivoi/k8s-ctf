@@ -1,0 +1,25 @@
+name: El torno del metro
+author: 47CON
+category: Pwn
+description: |
+  El torno pregunta tu nombre antes de dejarte pasar. Solo se abre si tienes pase,
+  y el pase no se vende. Descarga el programa, estúdialo y consigue que se abra.
+value: 200
+type: dynamic
+extra:
+  initial: 200
+  decay: 20
+  minimum: 100
+flags:
+  - SUGUS{el torno no sabia contar letras}
+tags:
+  - Iniciación
+  - desbordamiento
+files:
+  - torno
+  - torno.c
+hints:
+  - content: ¿Cuántas letras caben en `nombre`? ¿Qué hay justo después en la memoria?
+    cost: 20
+state: hidden
+version: "0.1"

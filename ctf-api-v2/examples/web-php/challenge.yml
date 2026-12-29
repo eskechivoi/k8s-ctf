@@ -1,0 +1,25 @@
+name: El menú del día
+author: 47CON
+category: Web
+description: |
+  La cantina ha estrenado página. Cada sección es un fichero, y el cocinero
+  presume de haber quitado los `../` para que nadie se salga del menú.
+
+  La receta secreta está en `/flag.txt`.
+value: 150
+type: dynamic
+extra:
+  initial: 150
+  decay: 20
+  minimum: 75
+flags:
+  - SUGUS{la receta secreta lleva doble de puntos}
+tags:
+  - Fácil
+  - lfi
+  - php
+hints:
+  - content: El filtro borra `../` una sola vez. ¿Qué queda al borrarlo de en medio de otra cosa?
+    cost: 15
+state: hidden
+version: "0.1"

@@ -1,0 +1,114 @@
+# Ajustes de la API de retos.
+#
+# Lo normal es no tocar este fichero. Escribe solo lo que quieras cambiar en el
+# tuyo y el resto sale de aquí.
+
+# ─────────────────────────────── LO IMPRESCINDIBLE ───────────────────────────────
+
+# Tu dominio. Se usarán:
+#   api.<dominio>        esta API
+#   *.retos.<dominio>    una dirección por cada instancia de un reto
+domain: ""
+
+# Tamaño de la instalación:
+#   small    pruebas o hasta unos 50 participantes (un servidor de 4 CPU y 8 GB)
+#   medium   hasta unos 200 (8 CPU y 16 GB, en uno o varios servidores)
+#   large    más de 200 (varios servidores)
+size: small
+
+# Certificado para HTTPS:
+#   none     sin cifrar. Solo para probar en local
+#   acme     certificado gratis de Let's Encrypt, automático. Necesita el token de tu DNS
+#   secret   ya tienes el certificado, guardado en un Secret de Kubernetes
+tls:
+  mode: none
+  acme:
+    email: ""                # Let's Encrypt avisa aquí si algo va mal
+    provider: desec          # otros: https://go-acme.github.io/lego/dns/
+    credentials: {}          # para deSEC:  DESEC_TOKEN: "…"
+    staging: false           # true mientras pruebas: Let's Encrypt limita los intentos
+  secretName: ""             # solo con «secret». Debe valer para api.<dominio> y *.retos.<dominio>
+
+# ───────────────────────────── QUIÉN LLAMA A LA API ──────────────────────────────
+
+# La web que enciende los retos (CTFd u otra) vive fuera de este clúster y solo habla con él por aquí.
+web:
+  url: ""                    # su dirección, como https://ctf.example.org. La usan las páginas de aviso
+
+# Por dónde pide que se enciendan retos: https://api.<dominio>:8443
+api:
+  port: 8443
+  allowedNetworks: []        # quién puede llamar. Solo la máquina de la web: ["10.47.0.10/32"]
+  insecure: false            # true: aceptar que vaya sin cifrar (tls.mode: none). Solo para probar en local
+
+# ───────────────────────────────── RETOS ─────────────────────────────────────────
+
+challenges:
+  # Instancias encendidas a la vez entre todos. 0: el valor del tamaño elegido.
+  maxInstances: 0
+  # Puertos para los retos de terminal (nc), TCP y UDP. Tienen que estar abiertos en el cortafuegos.
+  tcpPorts: "30000-30100"
+  # Dirección que ve el jugador en «nc …». Vacío: retos.<dominio>
+  tcpHost: ""
+  # Desde dónde se puede entrar a los retos. Vacío: desde cualquier sitio. Para que solo se llegue
+  # con la VPN, su red: ["10.48.0.0/22"]. En los de terminal ayuda el cortafuegos de las máquinas.
+  allowedNetworks: []
+  # Los retos van a las máquinas marcadas con arena/retos=true, si hay alguna. Se marcan
+  # con la API o con kubectl. Esto las elige de otra forma, y manda sobre la marca:
+  #   nodeSelector: {disco: rapido}
+  nodeSelector: {}
+  # Aislamiento extra, si instalaste gVisor o Kata en los nodos. Ejemplo: gvisor
+  runtimeClass: ""
+  # Usuarios propios: ser root dentro de un reto no es ser root en la máquina.
+  #   auto  si todas las máquinas de los retos lo admiten    on  siempre    off  nunca
+  # Un reto que no arranque así se enciende sin ello.
+  userNamespaces: auto
+
+storage:
+  className: ""              # vacío: la de serie (en k3s, el disco del propio servidor)
+  registry: 30Gi             # imágenes de los retos
+  mirror: 10Gi               # copia de las imágenes base de Docker Hub, para no bajarlas en cada construcción
+
+# ─────────────────────────────── AVANZADO ────────────────────────────────────────
+
+# Nombres completos, si no te sirven los que salen de «domain».
+hosts:
+  instances: ""              # vacío: retos.<dominio>
+  publicPort: ""             # solo si se entra por un puerto raro, como el 8080 en local
+
+# Traefik es la puerta de entrada y viene con k3s. El chart lo configura para que se
+# conozca la IP real de cada visitante. Ponlo en false si administras tú Traefik.
+traefik:
+  configure: true
+  namespace: kube-system
+  # Máquina por la que se entra, la que dice el DNS: {kubernetes.io/hostname: ctf-retos-1}
+  # Vacío: por cualquiera, o por la de control con tls.mode: acme. Con acme, elígela antes de instalar:
+  # el certificado se guarda en el disco de esa máquina.
+  nodeSelector: {}
+
+# La imagen de esta carpeta, en un registro al que lleguen las máquinas.
+images:
+  orchestrator: ""
+  pullSecret: ""             # Secret para descargarlas, si el registro es privado
+
+registry:
+  port: 31500                # solo se abre en 127.0.0.1 de cada servidor
+
+# Valores de cada tamaño. «builds» es lo que puede gastar cada construcción de un reto, y cuántas hay a la vez.
+# Puedes cambiar uno suelto: sizes: {small: {maxInstances: 50}}
+sizes:
+  small:
+    maxInstances: 30
+    builds: {parallel: 2, cpu: 200m, memory: 512Mi, cpuLimit: "2", memoryLimit: 3Gi, disk: 10Gi}
+  medium:
+    maxInstances: 120
+    builds: {parallel: 3, cpu: 300m, memory: 768Mi, cpuLimit: "3", memoryLimit: 4Gi, disk: 15Gi}
+  large:
+    maxInstances: 400
+    builds: {parallel: 4, cpu: 500m, memory: 1Gi, cpuLimit: "4", memoryLimit: 6Gi, disk: 20Gi}
+
+thirdParty:
+  valkey: valkey/valkey:8.1.13-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
+  registry: registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+  buildkit: moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
+  socat: alpine/socat:1.8.1.3@sha256:9377a8c05fe81402d2f68885eb417d485c02c1456b9ca6b8b60ce09064252908

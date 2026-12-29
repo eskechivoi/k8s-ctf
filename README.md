@@ -15,6 +15,9 @@ The `challenge-commons` chart is mounted as a volume in the `ctf-api` Pod. The n
     - POST: Deploys a new challenge for the user.
         - user_name: str, challenge_name: str (as application/json)
 
+## ctf-api-v2
+A second version of the API, on its own: it knows nothing about CTFd and does not use the other folders. It takes the ZIP of a challenge, builds it, and starts one isolated copy per player. See its [README](ctf-api-v2/README.md) and its [contract](ctf-api-v2/CONTRATO.md), both in Spanish.
+
 ## A lot of charts, init?
 Well, every chart folder has it's own role in this whole architecture:
 - `challenge-commons` : Is the 'parent chart' for the challenges. It is mounted on the API Pod.

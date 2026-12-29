@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cache
+  labels: {{- include "arena.labels" (list . "cache") | nindent 4 }}
+spec:
+  selector: {{- include "arena.selector" (list . "cache") | nindent 4 }}
+  ports: [{name: redis, port: 6379}]
+---
+# Sessions, counters and build progress. Kept on disk so that a restart does not log everybody out.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cache
+  labels: {{- include "arena.labels" (list . "cache") | nindent 4 }}
+spec:
+  serviceName: cache
+  replicas: 1
+  selector: {{ include "arena.match" (list . "cache") }}
+  template:
+    metadata:
+      labels: {{- include "arena.selector" (list . "cache") | nindent 8 }}
+    spec:
+      {{- include "arena.scheduling" (list . "cache" true) | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: valkey
+          image: {{ .Values.thirdParty.valkey }}
+          # The password goes in a file, in memory: arguments can be read by anyone who lists processes. And Valkey has to be
+          # process 1, or it would never hear that it is being stopped.
+          command: [sh, -c, 'umask 077; printf "requirepass %s\ndir /data\nappendonly yes\nsave \"\"\nmaxmemory 384mb\nmaxmemory-policy volatile-lru\n" "$CACHE_PASSWORD" >/run/valkey/valkey.conf && exec valkey-server /run/valkey/valkey.conf']
+          env:
+            - name: CACHE_PASSWORD
+              {{- include "arena.secretEnv" "CACHE_PASSWORD" | nindent 14 }}
+            - name: REDISCLI_AUTH
+              {{- include "arena.secretEnv" "CACHE_PASSWORD" | nindent 14 }}
+          ports: [{name: redis, containerPort: 6379}]
+          readinessProbe: {exec: {command: &ping [sh, -c, "valkey-cli ping | grep -q PONG"]}, periodSeconds: 5, timeoutSeconds: 3}
+          livenessProbe: {exec: {command: *ping}, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 5}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 768Mi}}
+          securityContext: {{- include "arena.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: run, mountPath: /run/valkey}
+      volumes:
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.storage.className }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: 2Gi}}

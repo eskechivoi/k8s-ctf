@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Archivo del club</title>
+  <style>
+    body { font: 17px/1.5 Georgia, serif; background: #f6f1e4; color: #2b2620; max-width: 46rem; margin: 3rem auto; padding: 0 1rem }
+    form { display: flex; gap: .5rem; margin: 1.5rem 0 }
+    input { flex: 1; min-width: 0; padding: .6rem; font: inherit; border: 1px solid #8d7f66; background: #fffdf7 }
+    button { padding: .6rem 1.2rem; font: inherit; border: 0; background: #6b2f2a; color: #fff; cursor: pointer }
+    table { width: 100%; border-collapse: collapse } td, th { text-align: left; padding: .5rem; border-bottom: 1px solid #d5c9ae; overflow-wrap: anywhere }
+    .error { color: #a02414 }
+  </style>
+</head>
+<body>
+  <h1>Archivo del club</h1>
+  <form><input name="q" value="{{ text }}" aria-label="Buscar por título" placeholder="Buscar por título"><button>Buscar</button></form>
+  {% if error %}<p class="error">{{ error }}</p>
+  {% elif books %}
+  <table>
+    <tr><th>Título</th><th>Autoría</th><th>Año</th></tr>
+    {% for title, author, year in books %}<tr><td>{{ title }}</td><td>{{ author }}</td><td>{{ year }}</td></tr>{% endfor %}
+  </table>
+  {% else %}<p>No hay ningún libro con ese título.</p>{% endif %}
+</body>
+</html>
