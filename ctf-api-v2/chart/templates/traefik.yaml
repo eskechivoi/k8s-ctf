@@ -1,0 +1,158 @@
+{{- $tls := ne .Values.tls.mode "none" }}
+{{- $acme := eq .Values.tls.mode "acme" }}
+{{- $api := true }}
+{{- $door := .Values.traefik.nodeSelector | default ($acme | ternary (dict "node-role.kubernetes.io/control-plane" "true") dict) }}
+{{- if .Values.traefik.configure }}
+{{- if not (.Capabilities.APIVersions.Has "helm.cattle.io/v1/HelmChartConfig") }}
+{{- fail "Este clúster no es k3s, así que no puedo configurar Traefik. Este chart solo se ha probado en k3s." }}
+{{- end }}
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: {{ .Values.traefik.namespace }}
+  labels: {{- include "arena.labels" (list . "traefik") | nindent 4 }}
+spec:
+  valuesContent: |-
+    # "Local" is what keeps the visitor's address: with the default, every request seems to come from the
+    # cluster. It needs Traefik on each node that receives traffic, hence the DaemonSet. With ACME there is one
+    # Traefik only, because the certificates live on its disk, and it stays on the node the DNS points to.
+    service:
+      spec:
+        externalTrafficPolicy: Local
+    deployment:
+      kind: {{ $acme | ternary "Deployment" "DaemonSet" }}
+      {{- if $acme }}
+      replicas: 1
+      {{- end }}
+    {{- with $door }}
+    nodeSelector: {{ toJson . }}
+    {{- end }}
+    {{- if $acme }}
+    updateStrategy:
+      rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+    persistence: {enabled: true, size: 128Mi}
+    podSecurityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, fsGroupChangePolicy: OnRootMismatch}
+    envFrom: [{secretRef: {name: arena-acme}}]
+    certificatesResolvers:
+      arena:
+        acme:
+          email: {{ .Values.tls.acme.email | quote }}
+          # Apart from the real ones: Traefik would keep serving a test certificate that it finds stored.
+          storage: /data/{{ .Values.tls.acme.staging | ternary "acme-staging" "acme" }}.json
+          caServer: {{ .Values.tls.acme.server | default (.Values.tls.acme.staging | ternary "https://acme-staging-v02.api.letsencrypt.org/directory" "https://acme-v02.api.letsencrypt.org/directory") }}
+          dnsChallenge:
+            provider: {{ .Values.tls.acme.provider }}
+            propagation: {{ .Values.tls.acme.propagation | default (dict "delayBeforeChecks" 30) | toJson }}
+    {{- end }}
+    # Challenges must receive the path as it was sent (/../../etc/passwd is a legitimate attempt there), and
+    # an author with a slow connection needs more than a minute to upload a large file.
+    additionalArguments:
+      {{- range list "web" "websecure" }}
+      - --entryPoints.{{ . }}.http.sanitizePath=false
+      {{- end }}
+      {{- range concat (list "web" "websecure") ($api | ternary (list "api") list) }}
+      - --entryPoints.{{ . }}.transport.respondingTimeouts.readTimeout=600s
+      {{- end }}
+    {{- if or $tls $api }}
+    ports:
+      {{- if $api }}
+      # A door of its own: this way no address of a challenge leads to the API, and the firewall can tell them apart.
+      api:
+        port: 9443
+        exposedPort: {{ .Values.api.port }}
+        expose: {default: true}
+        protocol: TCP
+        {{- if $tls }}
+        http:
+          tls:
+            enabled: true
+            {{- if $acme }}
+            certResolver: arena
+            domains: [{main: {{ include "arena.apiHost" . | quote }}}]
+            {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- if $tls }}
+      web:
+        http:
+          redirections: {entryPoint: {to: websecure, scheme: https, permanent: true}}
+      websecure:
+        http:
+          tls:
+            enabled: true
+            {{- if $acme }}
+            certResolver: arena
+            domains:
+              - main: {{ printf "*.%s" (include "arena.instanceDomain" .) | quote }}
+            {{- end }}
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- if eq .Values.tls.mode "secret" }}
+---
+# The certificate every host uses, including the ones of the instances.
+apiVersion: traefik.io/v1alpha1
+kind: TLSStore
+metadata:
+  name: default
+  labels: {{- include "arena.labels" (list . "traefik") | nindent 4 }}
+spec:
+  defaultCertificate: {secretName: {{ .Values.tls.secretName }}}
+{{- end }}
+{{- with .Values.challenges.allowedNetworks }}
+---
+# The orchestrator puts one like this in each instance (orchestrator/app/manifests.py).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: challenge-networks
+  labels: {{- include "arena.labels" (list $ "traefik") | nindent 4 }}
+spec:
+  ipAllowList: {sourceRange: {{ toJson . }}}
+{{- end }}
+{{- if include "arena.ready" . }}
+{{- $ns := .Release.Namespace }}
+{{- if $api }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: api-networks
+  labels: {{- include "arena.labels" (list . "traefik") | nindent 4 }}
+spec:
+  ipAllowList: {sourceRange: {{ toJson .Values.api.allowedNetworks }}}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: api
+  labels: {{- include "arena.labels" (list . "orchestrator") | nindent 4 }}
+spec:
+  entryPoints: [api]
+  routes:
+    - kind: Rule
+      match: Host(`{{ include "arena.apiHost" . }}`)
+      middlewares: [{name: api-networks}]
+      services: [{name: orchestrator, port: 8000}]
+{{- end }}
+---
+# Any address of an instance that is not running. The low priority matters: Traefik prefers the longest rule,
+# and the one of a wildcard is longer than the one of an exact name.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gate
+  labels: {{- include "arena.labels" (list . "gate") | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: {{ $tls | ternary "websecure" "web" }}
+    traefik.ingress.kubernetes.io/router.priority: "1"
+    {{- if .Values.challenges.allowedNetworks }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ $ns }}-challenge-networks@kubernetescrd
+    {{- end }}
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: {{ printf "*.%s" (include "arena.instanceDomain" .) | quote }}
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: gate, port: {number: 8000}}}}]}
+{{- end }}

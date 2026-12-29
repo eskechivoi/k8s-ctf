@@ -1,0 +1,47 @@
+{{- /* A copy of Docker Hub for the builds, so that each one does not download its base image again. They can only read from it:
+       a registry that copies another one accepts no uploads. When it fails or fills up, builds go to Docker Hub by themselves. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: mirror
+  labels: {{- include "arena.labels" (list . "mirror") | nindent 4 }}
+spec:
+  selector: {{- include "arena.selector" (list . "mirror") | nindent 4 }}
+  ports: [{name: http, port: 5000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mirror
+  labels: {{- include "arena.labels" (list . "mirror") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {{ include "arena.match" (list . "mirror") }}
+  template:
+    metadata:
+      labels: {{- include "arena.selector" (list . "mirror") | nindent 8 }}
+    spec:
+      {{- include "arena.scheduling" (list . "mirror") | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: mirror
+          image: {{ .Values.thirdParty.registry }}
+          env:
+            - {name: REGISTRY_PROXY_REMOTEURL, value: "https://registry-1.docker.io"}
+            - {name: REGISTRY_PROXY_TTL, value: 168h}
+            - {name: REGISTRY_STORAGE_DELETE_ENABLED, value: "true"}
+            - {name: REGISTRY_LOG_LEVEL, value: warn}
+            - {name: REGISTRY_LOG_ACCESSLOG_DISABLED, value: "true"}
+            - {name: OTEL_TRACES_EXPORTER, value: none}
+          ports: [{name: http, containerPort: 5000}]
+          readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /, port: http}, periodSeconds: 20, timeoutSeconds: 5}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 256Mi}}
+          securityContext: {{- include "arena.containerSecurity" . | nindent 12 }}
+          volumeMounts: [{name: data, mountPath: /var/lib/registry}]
+      volumes:
+        # Not worth a disk of its own: past the limit Kubernetes starts it again, empty.
+        - {name: data, emptyDir: {sizeLimit: {{ .Values.storage.mirror }}}}

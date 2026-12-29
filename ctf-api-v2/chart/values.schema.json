@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Names and types only. What each value may be is checked in templates/validate.yaml, with our own messages.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "size",
+    "tls",
+    "web",
+    "api",
+    "challenges",
+    "storage",
+    "hosts",
+    "traefik",
+    "images",
+    "registry",
+    "sizes",
+    "thirdParty"
+  ],
+  "properties": {
+    "domain": {
+      "type": "string"
+    },
+    "size": {
+      "type": "string"
+    },
+    "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "acme"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "acme": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider"
+          ],
+          "properties": {
+            "email": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "credentials": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "staging": {
+              "type": "boolean"
+            },
+            "server": {
+              "type": "string"
+            },
+            "propagation": {
+              "type": "object"
+            }
+          }
+        },
+        "secretName": {
+          "type": "string"
+        }
+      }
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "port"
+      ],
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "allowedNetworks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "insecure": {
+          "type": "boolean"
+        }
+      }
+    },
+    "challenges": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tcpPorts"
+      ],
+      "properties": {
+        "maxInstances": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tcpPorts": {
+          "type": "string"
+        },
+        "tcpHost": {
+          "type": "string"
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "allowedNetworks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runtimeClass": {
+          "type": "string"
+        },
+        "userNamespaces": {
+          "type": [
+            "string",
+            "boolean"
+          ]
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "registry",
+        "mirror"
+      ],
+      "properties": {
+        "className": {
+          "type": "string"
+        },
+        "registry": {
+          "type": "string"
+        },
+        "mirror": {
+          "type": "string"
+        }
+      }
+    },
+    "hosts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "instances": {
+          "type": "string"
+        },
+        "publicPort": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      }
+    },
+    "traefik": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "configure",
+        "namespace"
+      ],
+      "properties": {
+        "configure": {
+          "type": "boolean"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orchestrator": {
+          "type": "string"
+        },
+        "pullSecret": {
+          "type": "string"
+        }
+      }
+    },
+    "registry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "port"
+      ],
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "sizes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "small",
+        "medium",
+        "large"
+      ],
+      "properties": {
+        "small": {
+          "$ref": "#/$defs/size"
+        },
+        "medium": {
+          "$ref": "#/$defs/size"
+        },
+        "large": {
+          "$ref": "#/$defs/size"
+        }
+      }
+    },
+    "thirdParty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valkey",
+        "registry",
+        "buildkit",
+        "socat"
+      ],
+      "properties": {
+        "valkey": {
+          "type": "string"
+        },
+        "registry": {
+          "type": "string"
+        },
+        "buildkit": {
+          "type": "string"
+        },
+        "socat": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "size": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxInstances",
+        "builds"
+      ],
+      "properties": {
+        "maxInstances": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "builds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "parallel",
+            "cpu",
+            "memory",
+            "cpuLimit",
+            "memoryLimit",
+            "disk"
+          ],
+          "properties": {
+            "parallel": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cpu": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "memory": {
+              "type": "string"
+            },
+            "cpuLimit": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "memoryLimit": {
+              "type": "string"
+            },
+            "disk": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

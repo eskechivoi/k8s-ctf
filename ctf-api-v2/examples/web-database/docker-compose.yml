@@ -1,0 +1,18 @@
+services:
+  web:
+    build: ./web
+    ports:
+      - "8000:8000"
+    environment:
+      DB_HOST: db
+      DB_PASSWORD: biblioteca
+      # Flag de prueba: la plataforma la cambia por la de cada equipo.
+      FLAG: SUGUS{flag_de_prueba}
+    depends_on:
+      - db
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: club
+      POSTGRES_PASSWORD: biblioteca
+      POSTGRES_DB: club

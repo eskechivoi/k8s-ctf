@@ -1,0 +1,25 @@
+name: Archivo del club
+author: 47CON
+category: Web
+description: |
+  El club ha digitalizado su biblioteca. El buscador enseña los libros,
+  pero la base de datos guarda alguna tabla más que nadie ha querido mencionar.
+value: 200
+type: dynamic
+extra:
+  initial: 200
+  decay: 20
+  minimum: 100
+flags:
+  - SUGUS{este libro no estaba en el catalogo}
+tags:
+  - Media
+  - sqli
+  - base de datos
+hints:
+  - content: El buscador devuelve tres columnas. ¿Y si unes otra consulta?
+    cost: 20
+  - content: PostgreSQL describe todas sus tablas en `information_schema.tables`.
+    cost: 20
+state: hidden
+version: "0.1"

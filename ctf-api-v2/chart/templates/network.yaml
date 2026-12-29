@@ -1,0 +1,60 @@
+{{- /* Everything is closed, in and out, and each part opens only what it uses. k3s enforces these policies itself. */}}
+{{- $traefik := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.traefik.namespace)) "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "traefik")) }}
+{{- $builds := dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" (include "arena.builds" .))) "podSelector" (dict) }}
+{{- $internet := list (dict "ipBlock" (dict "cidr" "0.0.0.0/0" "except" (list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" "169.254.0.0/16"))) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: closed
+  labels: {{- include "arena.labels" (list . "network") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+{{- /* part, its port, who may enter, where it may go besides DNS */}}
+{{- $rules := list
+  (dict "part" "cache" "port" 6379 "from" (list "orchestrator" "gate"))
+  (dict "part" "gate" "port" 8000 "from" (list $traefik) "to" (list "cache"))
+  (dict "part" "mirror" "port" 5000 "from" (list $builds) "out" $internet)
+  (dict "part" "registry" "port" 5000 "from" (list "orchestrator" "registry-local" "probe"))
+  (dict "part" "registry-local" "port" 5000 "to" (list "registry"))
+  (dict "part" "orchestrator" "port" 8000 "from" (list $traefik) "all" true)
+  (dict "part" "probe" "port" 8000 "from" (list "probe" "orchestrator") "to" (list "probe" "registry") "out" $internet)
+}}
+{{- range $rules }}
+{{- $port := .port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .part }}
+  labels: {{- include "arena.labels" (list $ "network") | nindent 4 }}
+spec:
+  podSelector: {{ include "arena.match" (list $ .part) }}
+  policyTypes: [Ingress, Egress]
+  {{- with .from }}
+  ingress:
+    - from:
+        {{- range . }}
+        - {{ if kindIs "string" . }}podSelector: {matchLabels: {app.kubernetes.io/component: {{ . }}}}{{ else }}{{ toJson . }}{{ end }}
+        {{- end }}
+      ports: [{port: {{ $port }}}]
+  {{- end }}
+  {{- if .all }}
+  # The Kubernetes API answers on the address of a node, which is not known here.
+  egress: [{}]
+  {{- else if or .to .out }}
+  egress:
+    {{- with .to }}
+    - to:
+        {{- range . }}
+        - podSelector: {matchLabels: {app.kubernetes.io/component: {{ . }}}}
+        {{- end }}
+    {{- end }}
+    {{- with .out }}
+    - to: {{ toJson . }}
+    {{- end }}
+  {{- end }}
+{{- end }}

@@ -1,0 +1,46 @@
+{{- /* A copy on every machine that looks at what can be reached from there (orchestrator/app/probe.py). The orchestrator asks them and the panel shows it.
+       It carries no password: a machine of challenges may be somebody else's. */}}
+{{- if include "arena.ready" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: probe
+  labels: {{- include "arena.labels" (list . "probe") | nindent 4 }}
+spec:
+  clusterIP: None
+  # One that cannot be reached has to go on being tried, or nobody would say that it fails.
+  publishNotReadyAddresses: true
+  selector: {{- include "arena.selector" (list . "probe") | nindent 4 }}
+  ports: [{name: http, port: 8000}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: probe
+  labels: {{- include "arena.labels" (list . "probe") | nindent 4 }}
+spec:
+  selector: {{ include "arena.match" (list . "probe") }}
+  template:
+    metadata:
+      labels: {{- include "arena.selector" (list . "probe") | nindent 8 }}
+    spec:
+      priorityClassName: arena-system
+      {{- include "arena.pullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 1
+      tolerations: [{operator: Exists}]
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: probe
+          image: {{ .Values.images.orchestrator }}
+          args: [probe]
+          env:
+            - {name: PROBE_PEERS, value: probe}
+            - {name: PROBE_REGISTRY, value: "registry:5000"}
+          ports: [{name: http, containerPort: 8000}]
+          readinessProbe: {httpGet: &health {path: /healthz, port: http}, periodSeconds: 10, timeoutSeconds: 3}
+          livenessProbe: {httpGet: *health, periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5}
+          resources: {requests: {cpu: 5m, memory: 32Mi}, limits: {memory: 128Mi}}
+          securityContext: {{- include "arena.containerSecurity" . | nindent 12 }}
+{{- end }}

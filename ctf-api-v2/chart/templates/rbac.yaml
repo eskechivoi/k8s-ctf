@@ -1,0 +1,85 @@
+{{- $ns := .Release.Namespace }}
+{{- $labels := include "arena.labels" (list . "orchestrator") }}
+{{- /* What the orchestrator needs is listed in orchestrator/rbac.md. Instances live in namespaces that come and go, so the
+       role has to cover the whole cluster; the admission policy then refuses every write outside arena-i-* and the namespace of the builds,
+       and says what each object may be. How the pods must be, whoever creates them, is in instances.yaml and builds.yaml. */}}
+{{- $ports := splitList "-" .Values.challenges.tcpPorts }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: arena-orchestrator
+  labels: {{- $labels | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [namespaces], verbs: [get, list, watch, create, patch, delete]}
+  - {apiGroups: [""], resources: [pods], verbs: [list, watch]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  - {apiGroups: [""], resources: [nodes], verbs: [list, patch]}
+  - {apiGroups: [""], resources: [services, secrets, resourcequotas], verbs: [create]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [list, watch, create, patch]}
+  - {apiGroups: [networking.k8s.io], resources: [ingresses], verbs: [create, delete]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [create]}
+  - {apiGroups: [traefik.io], resources: [middlewares], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: arena-orchestrator
+  labels: {{- $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: arena-orchestrator}
+subjects: [{kind: ServiceAccount, name: orchestrator, namespace: {{ $ns }}}]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: arena-orchestrator
+  labels: {{- $labels | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: ["*"], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: ["*"]}
+  matchConditions:
+    - name: only-the-orchestrator
+      expression: request.userInfo.username == "system:serviceaccount:{{ $ns }}:orchestrator"
+  validations:
+    - expression: >-
+        request.resource.resource == "namespaces" ? request.name.startsWith("arena-i-")
+        : request.resource.resource == "nodes" ? request.operation == "UPDATE"
+        : request.namespace.startsWith("arena-i-")
+          || (request.namespace == {{ include "arena.builds" . | squote }} && request.resource.resource in ["pods", "secrets", "networkpolicies"])
+      message: The orchestrator may only write inside arena-i-* namespaces and create builds.
+    # Labels decide what is let through elsewhere, in network policies for example.
+    - expression: >-
+        request.resource.resource != "namespaces" || request.operation == "DELETE" || (
+          object.metadata.labels.all(k, k in ["app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "pod-security.kubernetes.io/enforce", "arena.instance", "arena.challenge", "arena.owner"])
+          && object.metadata.labels[?"app.kubernetes.io/managed-by"].orValue("") == "arena" && object.metadata.labels[?"arena.instance"].orValue("").matches("^[a-z][a-z0-9]{11}$")
+          && object.metadata.labels[?"pod-security.kubernetes.io/enforce"].orValue("") in ["baseline", "privileged"])
+      message: The orchestrator may only label namespaces as instances.
+    # Without tls: Traefik would take from there a certificate for any name, the one of the web included.
+    - expression: >-
+        request.resource.resource != "ingresses" || request.operation == "DELETE" || (
+          object.spec.?ingressClassName.orValue("") == "traefik" && !has(object.spec.defaultBackend) && !has(object.spec.tls) && has(object.spec.rules)
+          && object.spec.rules.all(r, r.?host.orValue("").matches("^[a-z0-9-]+[.]{{ include "arena.instanceDomain" . | replace "." "[.]" }}$")))
+      message: The orchestrator may only publish addresses of instances.
+    - expression: >-
+        request.resource.resource != "services" || request.operation == "DELETE" || (
+          object.spec.type in ["ClusterIP", "NodePort"] && !has(object.spec.externalIPs)
+          && (object.spec.type == "ClusterIP" || object.spec.ports.all(p, p.?nodePort.orValue(0) >= {{ first $ports }} && p.?nodePort.orValue(0) <= {{ last $ports }})))
+      message: The orchestrator may only open the ports set aside for challenges.
+    # Two labels and whether it receives anything new. With the rest it could take a machine over, or lose it.
+    - expression: >-
+        request.resource.resource != "nodes" || (
+          object.metadata.labels.all(k, (k in ["arena/retos", "arena/construcciones"] && object.metadata.labels[k] == "true") || oldObject.metadata.labels[?k] == optional.of(object.metadata.labels[k]))
+          && oldObject.metadata.labels.all(k, k in ["arena/retos", "arena/construcciones"] || k in object.metadata.labels)
+          && object.metadata.?annotations == oldObject.metadata.?annotations && object.metadata.?finalizers == oldObject.metadata.?finalizers
+          && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences && object.spec.?taints == oldObject.spec.?taints
+          && object.spec.?podCIDR == oldObject.spec.?podCIDR && object.spec.?podCIDRs == oldObject.spec.?podCIDRs
+          && object.spec.?providerID == oldObject.spec.?providerID && object.spec.?configSource == oldObject.spec.?configSource)
+      message: The orchestrator may only change what a node is for and whether it accepts anything new.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: arena-orchestrator
+  labels: {{- $labels | nindent 4 }}
+spec: {policyName: arena-orchestrator, validationActions: [Deny]}

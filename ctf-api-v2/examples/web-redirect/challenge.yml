@@ -1,0 +1,24 @@
+name: Taquilla 47
+author: 47CON
+category: Web
+description: |
+  La taquilla del congreso guarda un sobre a nombre de la organización.
+  El encargado jura que solo él puede abrirla, pero programó el acceso en una tarde.
+
+  Entra como `encargado` y lee lo que hay dentro.
+value: 100
+type: dynamic
+extra:
+  initial: 100
+  decay: 20
+  minimum: 50
+flags:
+  - SUGUS{la comilla que abre todas las taquillas}
+tags:
+  - Iniciación
+  - sqli
+hints:
+  - content: ¿Qué pasa si escribes una comilla simple en el usuario?
+    cost: 10
+state: hidden
+version: "0.1"
